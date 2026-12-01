@@ -2,14 +2,20 @@ import { readFileSync, globSync } from 'node:fs';
 import { resolve } from 'node:path';
 import type { Plugin } from 'vite';
 import { serializeForCodeContext } from './escape-js.ts';
-import { parseFeatureFile } from './parse-feature-file.ts';
-import type { ParsedFeatureMeta } from './parse-feature-file.ts';
+import { parseFeatureFile, warnSkip } from './parse-feature-file.ts';
+import type { ParsedFeatureMeta, SkipReporter } from './parse-feature-file.ts';
 
 export type { ParsedFeatureMeta } from './parse-feature-file.ts';
 
 /** Options for the `featureMetadataPlugin` Vite plugin. */
 export interface FeatureMetadataPluginOptions {
   include?: string;
+  /**
+   * Fail the build when a feature file is left out of it (unreadable,
+   * unparseable, non-literal metadata, duplicate id). Defaults to `true`.
+   * Set `false` to warn and skip the file instead.
+   */
+  strict?: boolean;
 }
 
 const VIRTUAL_MODULE_ID = 'virtual:feature-metadata';
@@ -59,6 +65,10 @@ export function featureMetadataPlugin(
         );
       }
 
+      const onSkip: SkipReporter =
+        options?.strict === false
+          ? warnSkip
+          : (reason) => this.error(`[featureMetadataPlugin] ${reason}`);
       const featureFiles = findFeatureFiles(srcDir, options?.include);
       const entries: string[] = [];
       const seenIds = new Set<string>();
@@ -68,20 +78,16 @@ export function featureMetadataPlugin(
         try {
           source = readFileSync(filePath, 'utf-8');
         } catch {
-          console.warn(
-            `[featureMetadataPlugin] Could not read ${filePath} — skipping`,
-          );
+          onSkip(`Could not read ${filePath}`);
           continue;
         }
 
-        const metadata = parseFeatureFile(source, filePath);
+        const metadata = parseFeatureFile(source, filePath, onSkip);
         if (!metadata) continue;
         if (metadata.enabled === false) continue;
 
         if (seenIds.has(metadata.id)) {
-          console.warn(
-            `[featureMetadataPlugin] Duplicate feature ID "${metadata.id}" in ${filePath} — skipping`,
-          );
+          onSkip(`Duplicate feature ID "${metadata.id}" in ${filePath}`);
           continue;
         }
         seenIds.add(metadata.id);

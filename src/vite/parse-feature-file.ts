@@ -36,6 +36,17 @@ const METADATA_KEYS = [
 
 const REQUIRED_KEYS = ['id', 'selectors', 'priority'] as const;
 
+/**
+ * Receives the reason a feature file is left out of the build, naming the
+ * file. The Vite plugin turns it into a build error or a warning.
+ */
+export type SkipReporter = (reason: string) => void;
+
+/** Logs the skip reason as a `console.warn` and lets the build continue. */
+export const warnSkip: SkipReporter = (reason) => {
+  console.warn(`[featureMetadataPlugin] ${reason} — skipping`);
+};
+
 function getPropName(prop: Property): string {
   if (prop.key.type === 'Identifier') return (prop.key as Identifier).name;
   return String((prop.key as Literal).value);
@@ -79,13 +90,15 @@ function extractLiteralValue(
   return undefined;
 }
 
-function parseSource(source: string, filePath: string): Program | null {
+function parseSource(
+  source: string,
+  filePath: string,
+  onSkip: SkipReporter,
+): Program | null {
   try {
     return parse(source, { ecmaVersion: 2022, sourceType: 'module' });
   } catch {
-    console.warn(
-      `[featureMetadataPlugin] Failed to parse ${filePath} — skipping`,
-    );
+    onSkip(`Failed to parse ${filePath}`);
     return null;
   }
 }
@@ -114,6 +127,7 @@ function findDefineFeatureArg(ast: Program): ObjectExpression | null {
 function extractMetadata(
   objectNode: ObjectExpression,
   filePath: string,
+  onSkip: SkipReporter,
 ): ParsedFeatureMeta | null {
   const metadata: Record<string, unknown> = {};
 
@@ -125,48 +139,34 @@ function extractMetadata(
     if ((METADATA_KEYS as readonly string[]).includes(key)) {
       const value = extractLiteralValue((prop as Property).value);
       if (value === undefined) {
-        console.warn(
-          `[featureMetadataPlugin] Non-literal value for "${key}" in ${filePath} — skipping file`,
-        );
+        onSkip(`Non-literal value for "${key}" in ${filePath}`);
         return null;
       }
       if (key === 'id' && typeof value !== 'string') {
-        console.warn(
-          `[featureMetadataPlugin] "id" must be a string literal in ${filePath} — skipping file`,
-        );
+        onSkip(`"id" must be a string literal in ${filePath}`);
         return null;
       }
       if (key === 'priority' && typeof value !== 'number') {
-        console.warn(
-          `[featureMetadataPlugin] "priority" must be a numeric literal in ${filePath} — skipping file`,
-        );
+        onSkip(`"priority" must be a numeric literal in ${filePath}`);
         return null;
       }
       if (key === 'global' && typeof value !== 'boolean') {
-        console.warn(
-          `[featureMetadataPlugin] "global" must be a boolean literal in ${filePath} — skipping file`,
-        );
+        onSkip(`"global" must be a boolean literal in ${filePath}`);
         return null;
       }
       if (key === 'timeout' && (typeof value !== 'number' || value <= 0)) {
-        console.warn(
-          `[featureMetadataPlugin] "timeout" must be a positive number in ${filePath} — skipping file`,
-        );
+        onSkip(`"timeout" must be a positive number in ${filePath}`);
         return null;
       }
       if (key === 'enabled' && typeof value !== 'boolean') {
-        console.warn(
-          `[featureMetadataPlugin] "enabled" must be a boolean literal in ${filePath} — skipping file`,
-        );
+        onSkip(`"enabled" must be a boolean literal in ${filePath}`);
         return null;
       }
       if (
         (key === 'selectors' || key === 'dependencies') &&
         !Array.isArray(value)
       ) {
-        console.warn(
-          `[featureMetadataPlugin] "${key}" must be an array of string literals in ${filePath} — skipping file`,
-        );
+        onSkip(`"${key}" must be an array of string literals in ${filePath}`);
         return null;
       }
       metadata[key] = value;
@@ -175,9 +175,7 @@ function extractMetadata(
 
   for (const key of REQUIRED_KEYS) {
     if (metadata[key] == null) {
-      console.warn(
-        `[featureMetadataPlugin] Missing required field "${key}" in ${filePath} — skipping file`,
-      );
+      onSkip(`Missing required field "${key}" in ${filePath}`);
       return null;
     }
   }
@@ -190,9 +188,7 @@ function extractMetadata(
     .map((p) => getPropName(p as Property));
 
   if (!propKeys.includes('onSetup') && !propKeys.includes('onEach')) {
-    console.warn(
-      `[featureMetadataPlugin] No onSetup or onEach found in ${filePath} — skipping`,
-    );
+    onSkip(`No onSetup or onEach found in ${filePath}`);
     return null;
   }
 
@@ -210,17 +206,16 @@ function extractMetadata(
 export function parseFeatureFile(
   code: string,
   filePath: string,
+  onSkip: SkipReporter = warnSkip,
 ): ParsedFeatureMeta | null {
-  const ast = parseSource(code, filePath);
+  const ast = parseSource(code, filePath, onSkip);
   if (!ast) return null;
 
   const objectNode = findDefineFeatureArg(ast);
   if (!objectNode) {
-    console.warn(
-      `[featureMetadataPlugin] No valid defineFeature() call found in ${filePath} — skipping`,
-    );
+    onSkip(`No valid defineFeature() call found in ${filePath}`);
     return null;
   }
 
-  return extractMetadata(objectNode, filePath);
+  return extractMetadata(objectNode, filePath, onSkip);
 }
