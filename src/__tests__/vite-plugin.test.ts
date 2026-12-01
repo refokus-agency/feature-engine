@@ -596,11 +596,11 @@ describe('featureMetadataPlugin', () => {
       } catch {}
     });
 
-    it('generates empty array when no feature files exist', () => {
+    it('generates empty array when no feature files exist under strict: false', () => {
       const root = resolve(TMP_ROOT, 'empty');
       mkdirSync(resolve(root, 'src', 'features'), { recursive: true });
 
-      const plugin = featureMetadataPlugin();
+      const plugin = featureMetadataPlugin({ strict: false });
       (plugin.configResolved as (...args: any[]) => any).call({}, { root });
 
       const result = (plugin.load as (...args: any[]) => any).call(
