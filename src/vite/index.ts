@@ -12,7 +12,8 @@ export interface FeatureMetadataPluginOptions {
   include?: string;
   /**
    * Fail the build when a feature file is left out of it (unreadable,
-   * unparseable, non-literal metadata, duplicate id). Defaults to `true`.
+   * unparseable, non-literal metadata, duplicate id) or when the feature glob
+   * fails and leaves every feature out. Defaults to `true`.
    * Set `false` to warn and skip the file instead.
    */
   strict?: boolean;
@@ -21,14 +22,17 @@ export interface FeatureMetadataPluginOptions {
 const VIRTUAL_MODULE_ID = 'virtual:feature-metadata';
 const RESOLVED_VIRTUAL_ID = '\0' + VIRTUAL_MODULE_ID;
 
-function findFeatureFiles(srcDir: string, include?: string): string[] {
+function findFeatureFiles(
+  srcDir: string,
+  include: string | undefined,
+  onSkip: SkipReporter,
+): string[] {
   const pattern = include ?? 'features/**/*.feature.js';
   try {
     return globSync(resolve(srcDir, pattern));
   } catch (err) {
-    console.warn(
-      `[featureMetadataPlugin] glob failed for pattern "${pattern}" in "${srcDir}":`,
-      err,
+    onSkip(
+      `Glob failed for pattern "${pattern}" in ${srcDir}, so no feature was included (${err})`,
     );
     return [];
   }
@@ -69,7 +73,7 @@ export function featureMetadataPlugin(
         options?.strict === false
           ? warnSkip
           : (reason) => this.error(`[featureMetadataPlugin] ${reason}`);
-      const featureFiles = findFeatureFiles(srcDir, options?.include);
+      const featureFiles = findFeatureFiles(srcDir, options?.include, onSkip);
       const entries: string[] = [];
       const seenIds = new Set<string>();
 

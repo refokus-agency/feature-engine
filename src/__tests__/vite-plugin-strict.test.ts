@@ -236,3 +236,27 @@ describe('featureMetadataPlugin strict mode', () => {
     );
   });
 });
+
+describe('featureMetadataPlugin strict mode when the feature glob fails', () => {
+  const nonStringInclude = { include: 42 as unknown as string };
+
+  it('fails the build by default, naming the pattern', async () => {
+    const root = setupProject('glob-failure-strict', {});
+    await expect(buildProject(root, nonStringInclude)).rejects.toThrow(
+      'Glob failed for pattern "42"',
+    );
+  });
+
+  it('warns and builds with no features under strict: false', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const root = setupProject('glob-failure-loose', {});
+    const output = await buildProject(root, {
+      ...nonStringInclude,
+      strict: false,
+    });
+    expect(JSON.stringify(output)).not.toContain('id: \\"good\\"');
+    expect(warnSpy).toHaveBeenCalledWith(
+      expect.stringContaining('Glob failed for pattern "42"'),
+    );
+  });
+});
