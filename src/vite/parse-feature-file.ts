@@ -36,36 +36,35 @@ const METADATA_KEYS = [
 
 const REQUIRED_KEYS = ['id', 'selectors', 'priority'] as const;
 
-/**
- * Receives the reason a feature file is left out of the build, naming the
- * file. The Vite plugin turns it into a build error or a warning.
- */
-export type SkipReporter = (reason: string) => void;
+const NULLABLE_KEYS: readonly string[] = ['global', 'timeout'];
 
-/** Logs the skip reason as a `console.warn` and lets the build continue. */
-export const warnSkip: SkipReporter = (reason) => {
-  console.warn(`[featureMetadataPlugin] ${reason} — skipping`);
-};
+/**
+ * Receives a feature file left out of the build and the reason. The Vite
+ * plugin turns it into a build error or a warning.
+ */
+export type SkipReporter = (filePath: string, reason: string) => void;
 
 function getPropName(prop: Property): string {
   if (prop.key.type === 'Identifier') return (prop.key as Identifier).name;
   return String((prop.key as Literal).value);
 }
 
+type LiteralValue = string | number | boolean | null | string[];
+
 function extractLiteralValue(
   node: Expression | SpreadElement | null,
-): string | number | boolean | Array<string | number | boolean> | undefined {
+): LiteralValue | undefined {
   if (!node) return undefined;
 
   if (node.type === 'Literal') {
-    const val = (node as Literal).value;
-    if (val === null) return undefined;
-    return val as string | number | boolean;
+    const literal = node as Literal;
+    if (literal.value === null && literal.raw !== 'null') return undefined;
+    return literal.value as LiteralValue;
   }
 
   if (node.type === 'ArrayExpression') {
     const arr = node as ArrayExpression;
-    const values: Array<string | number | boolean> = [];
+    const values: string[] = [];
     for (const el of arr.elements) {
       if (
         !el ||
@@ -98,7 +97,7 @@ function parseSource(
   try {
     return parse(source, { ecmaVersion: 2022, sourceType: 'module' });
   } catch {
-    onSkip(`Failed to parse ${filePath}`);
+    onSkip(filePath, 'Failed to parse');
     return null;
   }
 }
@@ -132,41 +131,49 @@ function extractMetadata(
   const metadata: Record<string, unknown> = {};
 
   for (const prop of objectNode.properties) {
-    if (prop.type !== 'Property' || (prop as Property).computed) continue;
+    if (prop.type !== 'Property') {
+      onSkip(filePath, 'Spread element in defineFeature()');
+      return null;
+    }
+    if ((prop as Property).computed) {
+      onSkip(filePath, 'Computed key in defineFeature()');
+      return null;
+    }
 
     const key = getPropName(prop as Property);
 
     if ((METADATA_KEYS as readonly string[]).includes(key)) {
       const value = extractLiteralValue((prop as Property).value);
+      if (value === null && NULLABLE_KEYS.includes(key)) continue;
       if (value === undefined) {
-        onSkip(`Non-literal value for "${key}" in ${filePath}`);
+        onSkip(filePath, `Non-literal value for "${key}"`);
         return null;
       }
       if (key === 'id' && typeof value !== 'string') {
-        onSkip(`"id" must be a string literal in ${filePath}`);
+        onSkip(filePath, '"id" must be a string literal');
         return null;
       }
       if (key === 'priority' && typeof value !== 'number') {
-        onSkip(`"priority" must be a numeric literal in ${filePath}`);
+        onSkip(filePath, '"priority" must be a numeric literal');
         return null;
       }
       if (key === 'global' && typeof value !== 'boolean') {
-        onSkip(`"global" must be a boolean literal in ${filePath}`);
+        onSkip(filePath, '"global" must be a boolean literal');
         return null;
       }
       if (key === 'timeout' && (typeof value !== 'number' || value <= 0)) {
-        onSkip(`"timeout" must be a positive number in ${filePath}`);
+        onSkip(filePath, '"timeout" must be a positive number');
         return null;
       }
       if (key === 'enabled' && typeof value !== 'boolean') {
-        onSkip(`"enabled" must be a boolean literal in ${filePath}`);
+        onSkip(filePath, '"enabled" must be a boolean literal');
         return null;
       }
       if (
         (key === 'selectors' || key === 'dependencies') &&
         !Array.isArray(value)
       ) {
-        onSkip(`"${key}" must be an array of string literals in ${filePath}`);
+        onSkip(filePath, `"${key}" must be an array of string literals`);
         return null;
       }
       metadata[key] = value;
@@ -175,20 +182,15 @@ function extractMetadata(
 
   for (const key of REQUIRED_KEYS) {
     if (metadata[key] == null) {
-      onSkip(`Missing required field "${key}" in ${filePath}`);
+      onSkip(filePath, `Missing required field "${key}"`);
       return null;
     }
   }
 
-  const propKeys = objectNode.properties
-    .filter(
-      (p: Property | SpreadElement) =>
-        p.type === 'Property' && !(p as Property).computed,
-    )
-    .map((p) => getPropName(p as Property));
+  const propKeys = objectNode.properties.map((p) => getPropName(p as Property));
 
   if (!propKeys.includes('onSetup') && !propKeys.includes('onEach')) {
-    onSkip(`No onSetup or onEach found in ${filePath}`);
+    onSkip(filePath, 'No onSetup or onEach found');
     return null;
   }
 
@@ -206,14 +208,14 @@ function extractMetadata(
 export function parseFeatureFile(
   code: string,
   filePath: string,
-  onSkip: SkipReporter = warnSkip,
+  onSkip: SkipReporter,
 ): ParsedFeatureMeta | null {
   const ast = parseSource(code, filePath, onSkip);
   if (!ast) return null;
 
   const objectNode = findDefineFeatureArg(ast);
   if (!objectNode) {
-    onSkip(`No valid defineFeature() call found in ${filePath}`);
+    onSkip(filePath, 'No valid defineFeature() call found');
     return null;
   }
 

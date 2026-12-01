@@ -2,7 +2,7 @@ import { readFileSync, globSync } from 'node:fs';
 import { resolve } from 'node:path';
 import type { Plugin } from 'vite';
 import { serializeForCodeContext } from './escape-js.ts';
-import { parseFeatureFile, warnSkip } from './parse-feature-file.ts';
+import { parseFeatureFile } from './parse-feature-file.ts';
 import type { ParsedFeatureMeta, SkipReporter } from './parse-feature-file.ts';
 
 export type { ParsedFeatureMeta } from './parse-feature-file.ts';
@@ -11,10 +11,9 @@ export type { ParsedFeatureMeta } from './parse-feature-file.ts';
 export interface FeatureMetadataPluginOptions {
   include?: string;
   /**
-   * Fail the build when a feature file is left out of it (unreadable,
-   * unparseable, non-literal metadata, duplicate id) or when the feature glob
-   * fails and leaves every feature out. Defaults to `true`.
-   * Set `false` to warn and skip the file instead.
+   * Fail the build when a feature file is left out of it, or when the feature
+   * glob fails. Defaults to `true`; `false` warns and skips instead. The
+   * README's `featureMetadataPlugin` section lists every reason.
    */
   strict?: boolean;
 }
@@ -25,13 +24,13 @@ const RESOLVED_VIRTUAL_ID = '\0' + VIRTUAL_MODULE_ID;
 function findFeatureFiles(
   srcDir: string,
   include: string | undefined,
-  onSkip: SkipReporter,
+  report: (message: string) => void,
 ): string[] {
   const pattern = include ?? 'features/**/*.feature.js';
   try {
-    return globSync(resolve(srcDir, pattern));
+    return globSync(resolve(srcDir, pattern)).sort();
   } catch (err) {
-    onSkip(
+    report(
       `Glob failed for pattern "${pattern}" in ${srcDir}, so no feature was included (${err})`,
     );
     return [];
@@ -69,20 +68,24 @@ export function featureMetadataPlugin(
         );
       }
 
-      const onSkip: SkipReporter =
-        options?.strict === false
-          ? warnSkip
-          : (reason) => this.error(`[featureMetadataPlugin] ${reason}`);
-      const featureFiles = findFeatureFiles(srcDir, options?.include, onSkip);
+      const report = (message: string) => {
+        if (options?.strict !== false) {
+          this.error(`[featureMetadataPlugin] ${message}`);
+        }
+        console.warn(`[featureMetadataPlugin] ${message} — skipping`);
+      };
+      const onSkip: SkipReporter = (filePath, reason) =>
+        report(`${reason} in ${filePath}`);
+      const featureFiles = findFeatureFiles(srcDir, options?.include, report);
       const entries: string[] = [];
-      const seenIds = new Set<string>();
+      const fileById = new Map<string, string>();
 
       for (const filePath of featureFiles) {
         let source: string;
         try {
           source = readFileSync(filePath, 'utf-8');
         } catch {
-          onSkip(`Could not read ${filePath}`);
+          onSkip(filePath, 'Could not read');
           continue;
         }
 
@@ -90,11 +93,15 @@ export function featureMetadataPlugin(
         if (!metadata) continue;
         if (metadata.enabled === false) continue;
 
-        if (seenIds.has(metadata.id)) {
-          onSkip(`Duplicate feature ID "${metadata.id}" in ${filePath}`);
+        const firstFile = fileById.get(metadata.id);
+        if (firstFile) {
+          onSkip(
+            filePath,
+            `Duplicate feature ID "${metadata.id}" (already used by ${firstFile})`,
+          );
           continue;
         }
-        seenIds.add(metadata.id);
+        fileById.set(metadata.id, filePath);
 
         entries.push(buildEntry(metadata, filePath));
       }

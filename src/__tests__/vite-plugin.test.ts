@@ -2,13 +2,19 @@ import { describe, it, expect, vi, beforeEach, afterAll } from 'vitest';
 import { mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { tmpdir } from 'node:os';
-import { parseFeatureFile } from '../vite/parse-feature-file.ts';
+import { parseFeatureFile as parseWithReporter } from '../vite/parse-feature-file.ts';
 import { featureMetadataPlugin } from '../vite/index.ts';
 import type { ParsedFeatureMeta } from '../vite/index.ts';
 
 beforeEach(() => {
   vi.restoreAllMocks();
 });
+
+function parseFeatureFile(code: string, filePath: string) {
+  return parseWithReporter(code, filePath, (file, reason) =>
+    console.warn(`${reason} in ${file}`),
+  );
+}
 
 const TMP_ROOT = resolve(tmpdir(), 'vite-plugin-test-' + process.pid);
 
@@ -323,13 +329,6 @@ describe('parseFeatureFile', () => {
           `"${key}" must be an array of string literals in scalar.feature.js`,
         ),
       );
-    });
-
-    it('skips computed properties', () => {
-      const source = `const key = "id";\nexport default defineFeature({\n  [key]: "computed",\n  id: "real",\n  selectors: ["[data-x]"],\n  priority: 1,\n  onSetup() {}\n});\n`;
-      const result = parseFeatureFile(source, 'computed.feature.js');
-      expect(result).not.toBeNull();
-      expect(result!.id).toBe('real');
     });
 
     it('returns null for empty source', () => {
