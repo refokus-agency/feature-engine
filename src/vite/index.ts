@@ -23,10 +23,9 @@ const RESOLVED_VIRTUAL_ID = '\0' + VIRTUAL_MODULE_ID;
 
 function findFeatureFiles(
   srcDir: string,
-  include: string | undefined,
+  pattern: string,
   report: (message: string) => void,
 ): string[] {
-  const pattern = include ?? 'features/**/*.feature.js';
   try {
     return globSync(resolve(srcDir, pattern)).sort();
   } catch (err) {
@@ -76,7 +75,11 @@ export function featureMetadataPlugin(
       };
       const onSkip: SkipReporter = (filePath, reason) =>
         report(`${reason} in ${filePath}`);
-      const featureFiles = findFeatureFiles(srcDir, options?.include, report);
+      const pattern = options?.include ?? 'features/**/*.feature.js';
+      const featureFiles = findFeatureFiles(srcDir, pattern, report);
+      if (featureFiles.length === 0 && options?.strict !== false) {
+        report(`No feature file matches "${pattern}"; check the include path`);
+      }
       const entries: string[] = [];
       const fileById = new Map<string, string>();
 

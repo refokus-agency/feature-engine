@@ -224,6 +224,11 @@ describe('featureMetadataPlugin strict mode when the feature glob fails', () => 
     );
   });
 
+  it('fails the build by default when the glob matches no file', async () => {
+    const failure = buildProject(setupProject('no-match'), { include: 'x/*' });
+    await expect(failure).rejects.toThrow('No feature file matches "x/*"');
+  });
+
   it('warns and builds with no features under strict: false', async () => {
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const root = setupProject('glob-failure-loose');
