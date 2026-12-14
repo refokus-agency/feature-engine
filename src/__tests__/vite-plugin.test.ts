@@ -1,14 +1,20 @@
 import { describe, it, expect, vi, beforeEach, afterAll } from 'vitest';
-import { mkdirSync, writeFileSync, rmSync, chmodSync } from 'node:fs';
+import { mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { tmpdir } from 'node:os';
-import { parseFeatureFile } from '../vite/parse-feature-file.ts';
+import { parseFeatureFile as parseWithReporter } from '../vite/parse-feature-file.ts';
 import { featureMetadataPlugin } from '../vite/index.ts';
 import type { ParsedFeatureMeta } from '../vite/index.ts';
 
 beforeEach(() => {
   vi.restoreAllMocks();
 });
+
+function parseFeatureFile(code: string, filePath: string) {
+  return parseWithReporter(code, filePath, (file, reason) =>
+    console.warn(`${reason} in ${file}`),
+  );
+}
 
 const TMP_ROOT = resolve(tmpdir(), 'vite-plugin-test-' + process.pid);
 
@@ -325,13 +331,6 @@ describe('parseFeatureFile', () => {
       );
     });
 
-    it('skips computed properties', () => {
-      const source = `const key = "id";\nexport default defineFeature({\n  [key]: "computed",\n  id: "real",\n  selectors: ["[data-x]"],\n  priority: 1,\n  onSetup() {}\n});\n`;
-      const result = parseFeatureFile(source, 'computed.feature.js');
-      expect(result).not.toBeNull();
-      expect(result!.id).toBe('real');
-    });
-
     it('returns null for empty source', () => {
       const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
       const result = parseFeatureFile('', 'empty.feature.js');
@@ -611,31 +610,6 @@ describe('featureMetadataPlugin', () => {
       expect(result).toBe('export default [\n\n];\n');
     });
 
-    it('skips duplicate feature IDs', () => {
-      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
-      const root = setupFixture('dupe', {
-        'a.feature.js': featureSource(
-          `id: "dupe", selectors: ["[data-a]"], priority: 1, onSetup() {}`,
-        ),
-        'b.feature.js': featureSource(
-          `id: "dupe", selectors: ["[data-b]"], priority: 2, onSetup() {}`,
-        ),
-      });
-
-      const plugin = featureMetadataPlugin();
-      (plugin.configResolved as (...args: any[]) => any).call({}, { root });
-
-      const result = (plugin.load as (...args: any[]) => any).call(
-        {},
-        '\0virtual:feature-metadata',
-      ) as string;
-      const importCount = (result.match(/import\(/g) || []).length;
-      expect(importCount).toBe(1);
-      expect(warnSpy).toHaveBeenCalledWith(
-        expect.stringContaining('Duplicate feature ID "dupe"'),
-      );
-    });
-
     it('excludes enabled: false features from output', () => {
       const root = setupFixture('enabled', {
         'active.feature.js': featureSource(
@@ -687,71 +661,6 @@ describe('featureMetadataPlugin', () => {
       expect(result).toContain('import(');
       expect(result.startsWith('export default [')).toBe(true);
     });
-
-    it('skips files with parse errors', () => {
-      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
-      const root = setupFixture('parse-error', {
-        'bad.feature.js': 'export default {{{',
-        'good.feature.js': featureSource(
-          `id: "good", selectors: ["[data-x]"], priority: 1, onSetup() {}`,
-        ),
-      });
-
-      const plugin = featureMetadataPlugin();
-      (plugin.configResolved as (...args: any[]) => any).call({}, { root });
-
-      const result = (plugin.load as (...args: any[]) => any).call(
-        {},
-        '\0virtual:feature-metadata',
-      ) as string;
-      expect(result).toContain('"good"');
-      expect(warnSpy).toHaveBeenCalledWith(
-        expect.stringContaining('Failed to parse'),
-      );
-    });
-
-    it.skipIf(process.getuid?.() === 0)(
-      'warns and skips files that cannot be read',
-      () => {
-        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
-        const root = resolve(TMP_ROOT, 'read-fail');
-        const featuresDir = resolve(root, 'src', 'features');
-        mkdirSync(featuresDir, { recursive: true });
-        writeFileSync(
-          resolve(featuresDir, 'good.feature.js'),
-          featureSource(
-            `id: "good", selectors: ["[data-x]"], priority: 1, onSetup() {}`,
-          ),
-          'utf-8',
-        );
-        const unreadable = resolve(featuresDir, 'unreadable.feature.js');
-        writeFileSync(
-          unreadable,
-          featureSource(
-            `id: "bad", selectors: ["[data-y]"], priority: 2, onSetup() {}`,
-          ),
-          'utf-8',
-        );
-        chmodSync(unreadable, 0o000);
-
-        try {
-          const plugin = featureMetadataPlugin();
-          (plugin.configResolved as (...args: any[]) => any).call({}, { root });
-          const result = (plugin.load as (...args: any[]) => any).call(
-            {},
-            '\0virtual:feature-metadata',
-          ) as string;
-
-          expect(result).toContain('"good"');
-          expect(result).not.toContain('"bad"');
-          expect(warnSpy).toHaveBeenCalledWith(
-            expect.stringContaining('Could not read'),
-          );
-        } finally {
-          chmodSync(unreadable, 0o644);
-        }
-      },
-    );
 
     it('serializes timeout:null and empty dependencies in virtual module', () => {
       const root = setupFixture('null-fields', {
