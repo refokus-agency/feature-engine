@@ -19,7 +19,7 @@ jobs:
     permissions:
       contents: read
       packages: read
-    uses: refokus-agency/platform/.github/workflows/ci.yml@v2.3.0
+    uses: refokus-agency/platform/.github/workflows/ci.yml@0b5bb60df64e1e5929d8f4c13316f9488f9462f7 # v2.3.1
     secrets: inherit
 
   # Publishes to the public npm registry via OIDC Trusted Publishing.
@@ -45,7 +45,7 @@ jobs:
       issues: write
       pull-requests: write
       id-token: write
-    uses: refokus-agency/platform/.github/workflows/release.yml@v2.3.0
+    uses: refokus-agency/platform/.github/workflows/release.yml@0b5bb60df64e1e5929d8f4c13316f9488f9462f7 # v2.3.1
     with:
       registry: npm
       provenance: true
