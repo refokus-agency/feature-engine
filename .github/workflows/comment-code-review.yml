@@ -15,6 +15,9 @@ permissions:
   pull-requests: write
   issues: write
   id-token: write
+  # The reusable reads the pull request's preview deployment when the SITE_URL_TEMPLATE
+  # variable is set, and stops the review if it cannot. Harmless otherwise.
+  deployments: read
 
 # No `concurrency:` here on purpose — the reusable owns serialization as of v1.11.0.
 # A caller-side group cannot read its inputs, so it swallows every issue_comment in the
@@ -22,11 +25,7 @@ permissions:
 
 jobs:
   review:
-    uses: refokus-agency/platform/.github/workflows/code-review.yml@v1.12.1
-    with:
-      # Keep in lockstep with the tag above. Dependabot rewrites `uses:` only, and a
-      # mismatch fails silently.
-      platform-ref: v1.12.0
+    uses: refokus-agency/platform/.github/workflows/code-review.yml@0b5bb60df64e1e5929d8f4c13316f9488f9462f7 # v2.3.1
     # Explicit, never `secrets: inherit`: anyone who can comment can start this job, and
     # inheriting would hand it the release App credentials.
     secrets:
